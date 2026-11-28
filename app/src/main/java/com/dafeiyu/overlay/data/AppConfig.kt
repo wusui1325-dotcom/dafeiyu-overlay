@@ -28,7 +28,7 @@ enum class LongPressAction(val label: String) {
     INPUT("輸入類"),
     CHOICE("選擇類"),
     AUTO_LOOP("全自動迴圈"),
-    FREEFORM_AGENT("一句話指令"),
+    FREEFORM_AGENT("自主代理"),
     SMART_REPLY("語氣智能回覆"),
     SPATIAL_TRANSLATE("原位翻譯層"),
     WEB_TRANSLATE("網頁精譯"),

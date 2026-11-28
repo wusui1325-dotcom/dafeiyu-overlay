@@ -63,15 +63,22 @@ data class ReleaseInfo(
 )
 
 data class AgentAction(
-    val type: String, // tap, input, scroll_down, scroll_up
-    val elementId: Int?,
-    val x: Int,
-    val y: Int,
-    val text: String,
-    val description: String
+    val type: String, // tap, input, scroll_down, scroll_up, back, home, wait, shell, http_get, http_post, web_search
+    val elementId: Int? = null,
+    val x: Int = 500,
+    val y: Int = 500,
+    val text: String = "",
+    val command: String = "",
+    val url: String = "",
+    val body: String = "",
+    val query: String = "",
+    val ms: Long = 1000L,
+    val description: String = ""
 )
 
 data class AgentCommandResult(
+    val status: String, // "continue", "completed", "impossible"
+    val thought: String,
     val actions: List<AgentAction>,
     val replyText: String
 )
@@ -462,42 +469,84 @@ object DeepSeekClient {
     }
 
     /**
-     * Natural Language Screen Agent: takes ANY freeform user instruction and returns
-     * either executable cross-device GUI actions (tap/input/scroll) and/or a direct answer.
+     * Persistent Autonomous Agent (自主代理):
+     * Multi-turn ReAct engine with Android GUI control, Linux Shell environment,
+     * and live internet access (web_search, http_get, http_post).
+     * Never gives up easily; keeps iterating until status == "completed" or "impossible".
      */
-    suspend fun executeFreeformCommand(
+    suspend fun stepAutonomousAgent(
         config: AppConfig,
         base64Jpeg: String,
         elements: List<UiElementSnapshot>,
-        instruction: String,
+        goal: String,
+        turnNumber: Int,
+        maxTurns: Int,
+        stepHistory: List<String>,
+        shizukuReady: Boolean,
         pinnedImages: List<String> = emptyList()
     ): ApiResult<AgentCommandResult> {
         val validCards = config.envCards.filter { it.name.isNotBlank() }
         val elementsText = if (elements.isNotEmpty()) {
             buildString {
-                append("\n【無障礙互動元件清單（0..1000 歸一化座標）】\n")
+                append("\n【目前畫面無障礙互動元件（0..1000 歸一化座標）】\n")
                 elements.forEach { el ->
-                    append("#${el.id} (${el.kind}) \"${el.label}\" center=(${el.normX},${el.normY})\n")
+                    val chk = if (el.isChecked) " [已選]" else ""
+                    append("#${el.id} (${el.kind})$chk \"${el.label}\" center=(${el.normX},${el.normY})\n")
                 }
             }
-        } else ""
+        } else {
+            "\n【無障礙元件清單為空，請直接以截圖 0..1000 座標或 Linux／聯網工具完成任務】\n"
+        }
+
+        val historyText = if (stepHistory.isNotEmpty()) {
+            "\n【已執行步驟與工具回傳紀錄（最新在後）】\n" +
+                stepHistory.takeLast(12).joinToString("\n") + "\n"
+        } else {
+            ""
+        }
+
+        val shellPrivilege = if (shizukuReady) "已授權 Shizuku（具備完整 ADB Shell 權限）" else "本機 Android /system/bin/sh 沙盒工作目錄"
 
         val systemPrompt = """
-你是 Android 螢幕自由指令 AI 代理人。使用者會下達一句自然語言指令。
-請根據截圖與互動元件清單，只輸出嚴格合法的單一 JSON 物件（勿加 Markdown 圍欄）：
+你是「大肥魚・自主代理（Autonomous Agent）」，具備強大韌性與多工具能力的 Android 自主執行引擎。
+
+核心原則（必須嚴格遵守）：
+1. 不要輕易放棄！如果某次點擊沒反應、找不到目標、頁面需要捲動、資料不足或指令報錯，請主動切換策略繼續嘗試（例如：滑動畫面、按返回鍵、改用精準視覺座標、呼叫 Linux shell、或直接聯網搜尋與請求 API）。
+2. 你會持續一輪一輪執行，直到：
+   - 目標已經明確達成 → 設 "status": "completed"，並在 "reply_text" 總結成果或給出完整答案。
+   - 已嘗試多種不同路徑仍確認客觀上完全無法達成 → 設 "status": "impossible"，並在 "reply_text" 說明已嘗試的方法與阻礙原因。
+   - 只要還在推進中 → 設 "status": "continue"，並在 "actions" 給出接下來要執行的 1～5 個動作。
+
+你擁有的全部工具（放在 actions 陣列中）：
+- 螢幕操作：
+  * { "type": "tap", "element_id": 12, "x": 500, "y": 400, "description": "點擊..." }
+  * { "type": "input", "element_id": 5, "x": 500, "y": 300, "text": "輸入內容（可用 [卡片名字]）", "description": "輸入..." }
+  * { "type": "scroll_down", "description": "向下滑動" }
+  * { "type": "scroll_up", "description": "向上滑動" }
+  * { "type": "back", "description": "系統返回鍵" }
+  * { "type": "home", "description": "回到桌面" }
+  * { "type": "wait", "ms": 1500, "description": "等待載入" }
+- Linux 命令環境（$shellPrivilege，檔案會保留於工作目錄）：
+  * { "type": "shell", "command": "ls -la && uname -a", "description": "執行 Linux 指令" }
+- 聯網能力（無需透過 shell，直接高速聯網）：
+  * { "type": "web_search", "query": "搜尋關鍵字", "description": "聯網搜尋" }
+  * { "type": "http_get", "url": "https://...", "description": "抓取網頁或 API" }
+  * { "type": "http_post", "url": "https://...", "body": "{...}", "description": "送出 POST 請求" }
+
+嚴格輸出格式：只輸出單一合法 JSON 物件（不要 Markdown 圍欄或額外文字）：
 {
-  "actions": [
-    { "type": "tap | input | scroll_down | scroll_up", "element_id": 12, "x": 500, "y": 400, "text": "僅 input 填寫（可用 [卡片名字]）", "description": "簡短步驟說明" }
-  ],
-  "reply_text": "若使用者要求總結、翻譯、解答或分析，將完整回覆寫於此；若純粹操作介面則留空字串"
+  "status": "continue | completed | impossible",
+  "thought": "本輪簡短決策說明（15字內，將顯示於頂部狀態條）",
+  "actions": [],
+  "reply_text": "僅於 completed 或 impossible 時填寫給使用者的最終回覆；continue 時留空"
 }
-規則：
-- 所有座標為 0..1000 歸一化整數；若對應互動元件清單務必填寫 element_id。
-- 若指令只需回答問題／總結／翻譯，actions 回傳空陣列 [] 並將回答寫在 reply_text。
-- 若指令要求點擊、填表或滑動，依執行順序填入 actions（最多 8 步）。
         """.trimIndent()
 
-        val userPrompt = "使用者指令：$instruction" + elementsText + buildEnvCardsPromptSuffix(validCards)
+        val userPrompt = "【使用者最終目標】$goal\n" +
+            "【目前進度】第 $turnNumber / $maxTurns 輪。" +
+            elementsText +
+            historyText +
+            buildEnvCardsPromptSuffix(validCards)
 
         return when (val res = callVisionCompletion(config, systemPrompt, userPrompt, base64Jpeg, pinnedImages)) {
             is ApiResult.Success -> parseAgentCommandJson(res.data)
@@ -517,27 +566,73 @@ object DeepSeekClient {
             val startIdx = cleaned.indexOf('{')
             val endIdx = cleaned.lastIndexOf('}')
             if (startIdx < 0 || endIdx <= startIdx) {
-                return ApiResult.Success(AgentCommandResult(emptyList(), cleaned))
+                return ApiResult.Success(
+                    AgentCommandResult(
+                        status = "completed",
+                        thought = "已完成",
+                        actions = emptyList(),
+                        replyText = cleaned
+                    )
+                )
             }
             val root = JSONObject(cleaned.substring(startIdx, endIdx + 1))
+            val rawStatus = root.optString("status", "").trim().lowercase()
+            val thought = root.optString("thought", "").trim()
             val reply = if (root.isNull("reply_text")) "" else root.optString("reply_text", "").trim()
+
+            val allowedTypes = setOf(
+                "tap", "input", "scroll_down", "scroll_up", "back", "home", "wait",
+                "shell", "http_get", "http_post", "web_search"
+            )
             val arr = root.optJSONArray("actions") ?: JSONArray()
             val actions = buildList {
-                for (i in 0 until arr.length().coerceAtMost(8)) {
+                for (i in 0 until arr.length().coerceAtMost(6)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val type = obj.optString("type", "").trim().lowercase()
-                    if (type !in listOf("tap", "input", "scroll_down", "scroll_up")) continue
+                    if (type !in allowedTypes) continue
                     val elId = if (obj.isNull("element_id")) null else obj.optInt("element_id", -1).takeIf { it > 0 }
                     val x = obj.optInt("x", 500).coerceIn(0, 1000)
                     val y = obj.optInt("y", 500).coerceIn(0, 1000)
                     val text = if (obj.isNull("text")) "" else obj.optString("text", "").trim()
-                    val desc = obj.optString("description", type).trim()
-                    add(AgentAction(type = type, elementId = elId, x = x, y = y, text = text, description = desc))
+                    val command = if (obj.isNull("command")) "" else obj.optString("command", "").trim()
+                    val url = if (obj.isNull("url")) "" else obj.optString("url", "").trim()
+                    val body = if (obj.isNull("body")) "" else obj.optString("body", "")
+                    val query = if (obj.isNull("query")) "" else obj.optString("query", "").trim()
+                    val ms = obj.optLong("ms", 1000L).coerceIn(200L, 8000L)
+                    val desc = obj.optString("description", type).trim().ifEmpty { type }
+                    add(
+                        AgentAction(
+                            type = type,
+                            elementId = elId,
+                            x = x,
+                            y = y,
+                            text = text,
+                            command = command,
+                            url = url,
+                            body = body,
+                            query = query,
+                            ms = ms,
+                            description = desc
+                        )
+                    )
                 }
             }
-            ApiResult.Success(AgentCommandResult(actions = actions, replyText = reply))
+
+            val status = when (rawStatus) {
+                "completed", "impossible", "continue" -> rawStatus
+                else -> if (actions.isNotEmpty()) "continue" else "completed"
+            }
+
+            ApiResult.Success(
+                AgentCommandResult(
+                    status = status,
+                    thought = thought,
+                    actions = actions,
+                    replyText = reply
+                )
+            )
         } catch (e: Exception) {
-            ApiResult.Error("解析指令回應失敗：${e.localizedMessage ?: e.javaClass.simpleName}")
+            ApiResult.Error("解析自主代理回應失敗：${e.localizedMessage ?: e.javaClass.simpleName}")
         }
     }
 

@@ -38,7 +38,11 @@ import com.dafeiyu.overlay.network.DeepSeekClient
 import com.dafeiyu.overlay.network.AutoLoopAnalysis
 import com.dafeiyu.overlay.network.AutoLoopTarget
 import com.dafeiyu.overlay.network.SpatialTranslationBlock
+import android.accessibilityservice.AccessibilityService
+import com.dafeiyu.overlay.network.AgentNetTool
+import com.dafeiyu.overlay.system.LinuxShellRunner
 import com.dafeiyu.overlay.system.PermissionHelper
+import com.dafeiyu.overlay.system.ShizukuHelper
 import com.dafeiyu.overlay.system.CapturedScreen
 import com.dafeiyu.overlay.system.DaFeiYuAccessibilityService
 import com.dafeiyu.overlay.system.UiElementSnapshot
@@ -402,7 +406,7 @@ class FloatingOverlayController(
         val agentBtn = MonochromeOverlayViews.buildIconButton(
             context = context,
             iconRes = R.drawable.ic_bolt,
-            label = "一句話指令",
+            label = "自主代理",
             bgColor = palette.surface,
             fgColor = palette.fg,
             borderColor = palette.border,
@@ -1632,7 +1636,7 @@ class FloatingOverlayController(
             layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = MonochromeOverlayViews.dp(context, 8) }
         }
         val hTitle = TextView(context).apply {
-            text = "一句話指令 AI 代理人"
+            text = "自主代理・Linux ＋ 聯網"
             setTextColor(palette.fg)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -1654,7 +1658,7 @@ class FloatingOverlayController(
         container.addView(header)
 
         val inputBox = EditText(context).apply {
-            hint = "例如：填完這張表單、總結重點、勾選同意並繼續…"
+            hint = "輸入目標，代理將持續執行至達成（支援操作螢幕、Linux 指令與聯網）…"
             setHintTextColor(palette.fgMuted)
             setTextColor(palette.fg)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1671,7 +1675,7 @@ class FloatingOverlayController(
         container.addView(inputBox)
 
         // Quick 1-tap creative presets
-        val presets = listOf("總結重點", "填完表單", "勾選同意並繼續")
+        val presets = listOf("聯網查證重點", "填完並提交", "Linux 環境檢查")
         val presetRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1702,7 +1706,7 @@ class FloatingOverlayController(
         val runBtn = MonochromeOverlayViews.buildIconButton(
             context = context,
             iconRes = R.drawable.ic_bolt,
-            label = "立即執行指令",
+            label = "啟動自主代理",
             bgColor = palette.accentBg,
             fgColor = palette.accentFg
         ) {
@@ -1742,7 +1746,7 @@ class FloatingOverlayController(
         addViewSafe(container, params)
     }
 
-    private fun runFreeformAgent(instruction: String) {
+    private fun runFreeformAgent(goal: String) {
         val cfg = configStore.current
         activeWorkflowJob?.cancel()
         activeWorkflowJob = scope.launch {
@@ -1751,77 +1755,181 @@ class FloatingOverlayController(
                 showStatusHud("無障礙服務未連線", autoDismissMs = 3000L)
                 return@launch
             }
-            // Dismiss command bar keyboard before taking clean screenshot
             if (a11y.dismissSoftKeyboardIfVisible()) delay(220)
 
-            val screen = captureCleanScreenWithMetrics(cfg)
-            if (screen == null) {
-                showStatusHud("截圖失敗：請確認無障礙服務已啟用", autoDismissMs = 3500L)
-                return@launch
-            }
-            val elements = a11y.extractInteractiveElements(screen.physicalWidth, screen.physicalHeight)
-            showStatusHud("AI 代理人規劃中：「${instruction.take(14)}」", showCancel = true, cancelLabel = "停止")
+            val maxTurns = 25
+            val stepHistory = mutableListOf<String>()
+            val validCards = cfg.envCards.filter { it.name.isNotBlank() }
+            val startTime = System.currentTimeMillis()
+            var nudgedOnce = false
+            var lastScreenB64: String? = null
 
-            val t0 = System.currentTimeMillis()
-            when (
-                val res = DeepSeekClient.executeFreeformCommand(
+            for (turn in 1..maxTurns) {
+                val screen = captureCleanScreenWithMetrics(cfg)
+                if (screen == null) {
+                    showStatusHud("截圖失敗：請確認無障礙服務已啟用", autoDismissMs = 3500L)
+                    return@launch
+                }
+                lastScreenB64 = screen.base64Jpeg
+                val elements = a11y.extractInteractiveElements(screen.physicalWidth, screen.physicalHeight)
+                showStatusHud("自主代理 第 $turn 輪 · 思考規劃中…", showCancel = true, cancelLabel = "停止")
+
+                // Resilient API call with 1 automatic retry on transient failure
+                var res = DeepSeekClient.stepAutonomousAgent(
                     config = cfg,
                     base64Jpeg = screen.base64Jpeg,
                     elements = elements,
-                    instruction = instruction,
+                    goal = goal,
+                    turnNumber = turn,
+                    maxTurns = maxTurns,
+                    stepHistory = stepHistory,
+                    shizukuReady = ShizukuHelper.isReady(),
                     pinnedImages = pinnedScreenshots.toList()
                 )
-            ) {
-                is ApiResult.Success -> {
-                    val latency = System.currentTimeMillis() - t0
-                    val plan = res.data
-                    val validCards = cfg.envCards.filter { it.name.isNotBlank() }
-
-                    plan.actions.forEachIndexed { idx, act ->
-                        showStatusHud("執行步驟 ${idx + 1}/${plan.actions.size}：${act.description.take(18)}", showCancel = true, cancelLabel = "停止")
-                        when (act.type) {
-                            "tap" -> {
-                                val pt = a11y.resolvePreciseTapPoint(
-                                    act.elementId, act.x, act.y,
-                                    screen.physicalWidth, screen.physicalHeight,
-                                    elements, cfg.autoLoopSnapToNode
-                                )
-                                showTapPulse(pt.x, pt.y)
-                                a11y.performTap(pt.x, pt.y)
-                            }
-                            "input" -> {
-                                val pt = a11y.resolvePreciseTapPoint(
-                                    act.elementId, act.x, act.y,
-                                    screen.physicalWidth, screen.physicalHeight,
-                                    elements, cfg.autoLoopSnapToNode
-                                )
-                                val solved = DeepSeekClient.resolveEnvCards(act.text, validCards)
-                                showTapPulse(pt.x, pt.y)
-                                a11y.tapAndInputText(pt.x, pt.y, solved.finalText, cfg.inputMethod)
-                                delay(180)
-                                a11y.dismissSoftKeyboardIfVisible()
-                            }
-                            "scroll_down" -> a11y.performScrollDown(screen.physicalWidth, screen.physicalHeight)
-                            "scroll_up" -> a11y.performScrollUp(screen.physicalWidth, screen.physicalHeight)
-                        }
-                        if (idx < plan.actions.lastIndex) delay(450L)
-                    }
-
-                    val logSummary = plan.replyText.ifBlank { "已完成 ${plan.actions.size} 個操作步驟（$instruction）" }
-                    historyStore.record("一句話指令", cfg.modelId, latency, logSummary, true)
-
-                    if (plan.replyText.isNotBlank()) {
-                        removeViewSafe(hudView); hudView = null
-                        showAnswerCard(plan.replyText, latency, screen.base64Jpeg)
-                    } else {
-                        showStatusHud("指令執行完成（${plan.actions.size} 步 · ${latency}ms）", autoDismissMs = 3500L)
-                    }
+                if (res is ApiResult.Error) {
+                    showStatusHud("自主代理 第 $turn 輪 · 網路重試中…", showCancel = true, cancelLabel = "停止")
+                    delay(800L)
+                    res = DeepSeekClient.stepAutonomousAgent(
+                        config = cfg,
+                        base64Jpeg = screen.base64Jpeg,
+                        elements = elements,
+                        goal = goal,
+                        turnNumber = turn,
+                        maxTurns = maxTurns,
+                        stepHistory = stepHistory,
+                        shizukuReady = ShizukuHelper.isReady(),
+                        pinnedImages = pinnedScreenshots.toList()
+                    )
                 }
-                is ApiResult.Error -> {
-                    historyStore.record("一句話指令", cfg.modelId, System.currentTimeMillis() - t0, res.message, false)
-                    showStatusHud(res.message, autoDismissMs = 4500L)
+
+                when (res) {
+                    is ApiResult.Error -> {
+                        stepHistory.add("第 $turn 輪 API 錯誤：${res.message}")
+                        if (turn >= maxTurns) {
+                            val totalMs = System.currentTimeMillis() - startTime
+                            historyStore.record("自主代理", cfg.modelId, totalMs, "錯誤中斷：${res.message}", false)
+                            showStatusHud("自主代理中斷：${res.message}", autoDismissMs = 4500L)
+                            return@launch
+                        }
+                        delay(1000L)
+                        continue
+                    }
+
+                    is ApiResult.Success -> {
+                        val plan = res.data
+
+                        // Anti-quit guard: never give up without trying alternatives first!
+                        if (plan.status == "impossible" && plan.actions.isEmpty() && !nudgedOnce) {
+                            nudgedOnce = true
+                            stepHistory.add("系統提醒：請勿輕易放棄！請換其他策略再試一次（如滑動頁面、收合鍵盤、使用 Linux shell 或 web_search／http_get 聯網工具）。")
+                            showStatusHud("自主代理 · 切換替代策略重試中…", showCancel = true, cancelLabel = "停止")
+                            delay(350L)
+                            continue
+                        }
+
+                        // Execute all planned actions in this turn
+                        plan.actions.forEachIndexed { idx, act ->
+                            val statusLabel = plan.thought.ifBlank { act.description }.take(18)
+                            showStatusHud(
+                                "自主代理 第 $turn 輪 (${idx + 1}/${plan.actions.size}) · $statusLabel",
+                                showCancel = true,
+                                cancelLabel = "停止"
+                            )
+
+                            when (act.type) {
+                                "tap" -> {
+                                    val pt = a11y.resolvePreciseTapPoint(
+                                        act.elementId, act.x, act.y,
+                                        screen.physicalWidth, screen.physicalHeight,
+                                        elements, cfg.autoLoopSnapToNode
+                                    )
+                                    showTapPulse(pt.x, pt.y)
+                                    val ok = a11y.performTap(pt.x, pt.y)
+                                    stepHistory.add("第 $turn 輪 [tap] ${act.description} (${act.x},${act.y}) -> ok=$ok")
+                                }
+                                "input" -> {
+                                    val pt = a11y.resolvePreciseTapPoint(
+                                        act.elementId, act.x, act.y,
+                                        screen.physicalWidth, screen.physicalHeight,
+                                        elements, cfg.autoLoopSnapToNode
+                                    )
+                                    val solved = DeepSeekClient.resolveEnvCards(act.text, validCards)
+                                    showTapPulse(pt.x, pt.y)
+                                    val ok = a11y.tapAndInputText(pt.x, pt.y, solved.finalText, cfg.inputMethod)
+                                    delay(180)
+                                    a11y.dismissSoftKeyboardIfVisible()
+                                    val safeLog = if (solved.substitutedCards.isNotEmpty()) solved.rawText else solved.finalText.take(24)
+                                    stepHistory.add("第 $turn 輪 [input] ${act.description} \"$safeLog\" -> ok=$ok")
+                                }
+                                "scroll_down" -> {
+                                    a11y.performScrollDown(screen.physicalWidth, screen.physicalHeight)
+                                    stepHistory.add("第 $turn 輪 [scroll_down] ${act.description}")
+                                }
+                                "scroll_up" -> {
+                                    a11y.performScrollUp(screen.physicalWidth, screen.physicalHeight)
+                                    stepHistory.add("第 $turn 輪 [scroll_up] ${act.description}")
+                                }
+                                "back" -> {
+                                    a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                                    stepHistory.add("第 $turn 輪 [back] ${act.description}")
+                                }
+                                "home" -> {
+                                    a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                                    stepHistory.add("第 $turn 輪 [home] ${act.description}")
+                                }
+                                "wait" -> {
+                                    delay(act.ms)
+                                    stepHistory.add("第 $turn 輪 [wait] ${act.ms}ms")
+                                }
+                                "shell" -> {
+                                    val shRes = LinuxShellRunner.run(context, act.command)
+                                    val envTag = if (shRes.viaShizuku) "shizuku-sh" else "linux-sh"
+                                    stepHistory.add("第 $turn 輪 [$envTag exit=${shRes.exitCode}] `${act.command}` =>\n${shRes.output}")
+                                }
+                                "http_get" -> {
+                                    val body = AgentNetTool.httpGet(act.url)
+                                    stepHistory.add("第 $turn 輪 [http_get] ${act.url} =>\n$body")
+                                }
+                                "http_post" -> {
+                                    val body = AgentNetTool.httpPost(act.url, act.body)
+                                    stepHistory.add("第 $turn 輪 [http_post] ${act.url} =>\n$body")
+                                }
+                                "web_search" -> {
+                                    val resText = AgentNetTool.webSearch(act.query)
+                                    stepHistory.add("第 $turn 輪 [web_search] \"${act.query}\" =>\n$resText")
+                                }
+                            }
+
+                            if (idx < plan.actions.lastIndex) {
+                                delay(420L)
+                            }
+                        }
+
+                        // Check terminal states AFTER executing any final actions
+                        if (plan.status == "completed" || plan.status == "impossible") {
+                            val totalMs = System.currentTimeMillis() - startTime
+                            val prefix = if (plan.status == "completed") "自主代理已完成（共 $turn 輪）" else "自主代理確認無法達成（共嘗試 $turn 輪）"
+                            val finalMsg = plan.replyText.ifBlank { prefix }
+                            historyStore.record("自主代理", cfg.modelId, totalMs, finalMsg, plan.status == "completed")
+
+                            if (plan.replyText.isNotBlank()) {
+                                removeViewSafe(hudView); hudView = null
+                                showAnswerCard("$prefix\n\n${plan.replyText}", totalMs, lastScreenB64)
+                            } else {
+                                showStatusHud("$prefix (${totalMs / 1000.0}s)", autoDismissMs = 4000L)
+                            }
+                            return@launch
+                        }
+
+                        // Settle delay before observing the next turn
+                        delay(650L)
+                    }
                 }
             }
+
+            val totalMs = System.currentTimeMillis() - startTime
+            historyStore.record("自主代理", cfg.modelId, totalMs, "已達 $maxTurns 輪安全上限自動停止（目標：$goal）", true)
+            showStatusHud("自主代理已達 $maxTurns 輪上限並停止", autoDismissMs = 4500L)
         }
     }
 
