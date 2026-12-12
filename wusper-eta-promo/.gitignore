@@ -1,0 +1,8 @@
+node_modules/
+frames/
+out/frames/
+out/stills/
+out/bed.wav
+out/bed-norm.wav
+out/bed-norm.m4a
+*.log
