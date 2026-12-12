@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>Wusper ETA</title>
+  <link rel="stylesheet" href="fonts.css" />
+  <style>
+    :root {
+      --paper: #ffffff;
+      --ink: #0b0b0c;
+      --mute: #6e6e73;
+      --line: #e4e4e7;
+      --wash: #f5f5f7;
+      --gold: #c6a15a;
+      --rail: #1b6ca8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    #font-preload {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+      font-family: "Noto Sans", "Noto Sans TC", sans-serif;
+    }
+    #font-preload { font-weight: 400; }
+    #font-preload::before { content: "0123456789′WUSPER ETA"; font-weight: 700; }
+    #font-preload::after { content: "附近路線一目了然到站時間"; font-weight: 600; }
+    html, body {
+      width: 2560px;
+      height: 1440px;
+      overflow: hidden;
+      background: #fff;
+      font-family: "Noto Sans", "Noto Sans TC", "WenQuanYi Micro Hei", sans-serif;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: geometricPrecision;
+      color: var(--ink);
+    }
+    button { font: inherit; color: inherit; background: none; border: 0; }
+    svg { display: block; }
+    #stage {
+      position: relative;
+      width: 2560px;
+      height: 1440px;
+      overflow: hidden;
+      background: #fff;
+      perspective: 1800px;
+      perspective-origin: 50% 50%;
+    }
+    #grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(228,228,231,0.9) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(228,228,231,0.9) 1px, transparent 1px);
+      background-size: 80px 80px;
+      opacity: 0;
+      pointer-events: none;
+      mask-image: radial-gradient(ellipse at 58% 48%, #000 25%, transparent 74%);
+    }
+    #caption {
+      position: absolute;
+      left: 128px;
+      top: 120px;
+      width: 980px;
+      z-index: 6;
+      font-size: 76px;
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      line-height: 1.14;
+      color: #0b0b0c;
+      pointer-events: none;
+    }
+    #world {
+      position: absolute;
+      inset: 0;
+      transform-origin: 50% 50%;
+      transform-style: preserve-3d;
+    }
+    #hook {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    #hook-kicker {
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: 0.42em;
+      text-indent: 0.42em;
+      color: var(--mute);
+      margin-bottom: 18px;
+    }
+    #hook-num {
+      font-size: 300px;
+      font-weight: 700;
+      letter-spacing: -0.05em;
+      line-height: 0.86;
+      font-variant-numeric: tabular-nums;
+    }
+    #hook-ring {
+      position: absolute;
+      width: 560px;
+      height: 560px;
+      left: 50%;
+      top: 50%;
+      margin: -280px 0 0 -280px;
+    }
+    #midlist {
+      position: absolute;
+      left: 128px;
+      top: 460px;
+      width: 520px;
+      overflow: hidden;
+      height: 640px;
+      pointer-events: none;
+    }
+    .midrow {
+      height: 78px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px;
+      font-size: 28px;
+      color: var(--ink);
+    }
+    .midrow span { color: var(--mute); font-size: 18px; }
+    .frag, #occluder {
+      position: absolute;
+      width: 312px;
+      height: 112px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px 0 20px;
+      transform-origin: 0 0;
+    }
+    .frag b, #occluder b { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; }
+    .frag em, #occluder em {
+      display: block;
+      font-style: normal;
+      color: var(--mute);
+      font-size: 18px;
+      font-weight: 500;
+      margin-top: 4px;
+    }
+    .frag .fe, #occluder .fe { font-size: 28px; font-weight: 700; }
+    #hero-dot {
+      position: absolute;
+      width: 72px;
+      height: 72px;
+      margin: -36px 0 0 -36px;
+      border-radius: 50%;
+      background: #0b0b0c;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center;
+    }
+    #hero-dot svg { width: 28px; height: 28px; }
+    #device {
+      position: absolute;
+      left: 1080px;
+      top: 64px;
+      width: 1024px;
+      height: 1284px;
+      background: #0b0b0c;
+      border-radius: 46px;
+      padding: 12px;
+      --paper: #ffffff;
+      --ink: #0b0b0c;
+      --mute: #6e6e73;
+      --line: #e4e4e7;
+      --wash: #f5f5f7;
+      --surface: #ececf0;
+      --bar: #ffffff;
+      --barInk: #0b0b0c;
+      --onInk: #ffffff;
+    }
+    #screen {
+      position: relative;
+      width: 1000px;
+      height: 1260px;
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 36px;
+      overflow: hidden;
+    }
+    #status {
+      position: absolute;
+      z-index: 4;
+      top: 0; left: 0; right: 0;
+      height: 36px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 0 26px 2px;
+      font-size: 15px;
+      font-weight: 600;
+      background: var(--paper);
+    }
+    #battery { width: 24px; height: 12px; border: 1.5px solid var(--ink); border-radius: 3px; position: relative; }
+    #battery i { position: absolute; inset: 1.5px 6px 1.5px 1.5px; background: var(--ink); border-radius: 1px; }
+    #battery::after {
+      content: "";
+      position: absolute;
+      right: -4px; top: 3px;
+      width: 2px; height: 4px;
+      background: var(--ink);
+      border-radius: 0 1px 1px 0;
+    }
+    #header {
+      position: absolute;
+      z-index: 4;
+      top: 36px; left: 0; right: 0;
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px 0 26px;
+      background: var(--paper);
+    }
+    #title { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; }
+    #btn-widget {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 14px 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      font-size: 18px;
+      font-weight: 500;
+      background: var(--paper);
+    }
+    #btn-widget svg { width: 18px; height: 18px; }
+    #track { display: flex; height: 100%; }
+    .page { width: 1000px; height: 100%; flex: none; position: relative; }
+    .list { position: absolute; left: 0; right: 0; top: 108px; bottom: 104px; }
+    .row { position: absolute; left: 0; right: 0; height: 176px; }
+    .rule {
+      position: absolute;
+      left: 26px; right: 26px; bottom: 0;
+      height: 1px;
+      background: var(--line);
+      transform-origin: 0 50%;
+    }
+    .row-body { padding: 18px 26px 0; }
+    .route-line { display: flex; justify-content: space-between; align-items: baseline; }
+    .route-name { font-size: 52px; font-weight: 700; letter-spacing: -0.035em; line-height: 1; }
+    .eta-roll { display: inline-flex; align-items: flex-start; font-weight: 700; font-size: 46px; line-height: 1; }
+    .win { height: 46px; overflow: hidden; }
+    .strip { display: flex; flex-direction: column; }
+    .strip i { height: 46px; line-height: 46px; font-style: normal; }
+    .prime { font-weight: 700; }
+    .eta-empty { font-size: 40px; color: var(--mute); font-weight: 500; }
+    .dir-line { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: 36px; }
+    .dir-swap { position: relative; height: 34px; flex: 1; min-width: 0; overflow: hidden; }
+    .dir {
+      position: absolute; left: 0; top: 0; right: 0;
+      white-space: nowrap;
+      font-size: 24px;
+      font-weight: 500;
+      color: var(--mute);
+      line-height: 34px;
+    }
+    .toggle {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      border: 1.5px solid var(--ink);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--ink);
+      flex: none;
+    }
+    .toggle svg { width: 18px; height: 18px; }
+    .stop-name { margin-top: 6px; font-size: 26px; font-weight: 500; }
+    #tabbar {
+      position: absolute;
+      z-index: 5;
+      left: 0; right: 0; bottom: 0;
+      height: 104px;
+      background: var(--bar);
+      border-top: 1px solid var(--line);
+    }
+    #capsule {
+      position: absolute;
+      top: 14px;
+      height: 76px;
+      border-radius: 999px;
+      background: var(--barInk);
+    }
+    #tabs { position: absolute; inset: 0; display: flex; }
+    .tab {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 18px;
+      font-weight: 500;
+      position: relative;
+      z-index: 1;
+    }
+    .tab svg { width: 22px; height: 22px; }
+    #detail {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      background: var(--paper);
+      display: flex;
+      flex-direction: column;
+    }
+    #d-head {
+      height: 78px;
+      display: flex;
+      align-items: center;
+      padding: 0 12px 0 8px;
+      flex: none;
+    }
+    #d-back, #d-star {
+      width: 64px; height: 64px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #d-back svg, #d-star svg { width: 26px; height: 26px; }
+    #d-title { flex: 1; text-align: center; font-size: 34px; font-weight: 700; letter-spacing: -0.03em; }
+    #map { height: 420px; flex: none; position: relative; background: #f1f1f4; }
+    #map-svg { width: 100%; height: 100%; display: block; }
+    #stops { flex: 1; position: relative; }
+    .stop { border-bottom: 1px solid var(--line); margin: 0 26px; }
+    .stop-main { height: 84px; display: flex; align-items: center; gap: 14px; }
+    .sn {
+      width: 32px; height: 32px; border-radius: 50%;
+      background: var(--ink); color: var(--onInk);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; font-weight: 700; flex: none;
+    }
+    .snm { font-size: 28px; font-weight: 600; flex: 1; }
+    .se { font-size: 28px; font-weight: 700; }
+    .chev { width: 22px; height: 22px; color: var(--mute); }
+    .extra { overflow: hidden; }
+    .times, .xfer { display: flex; gap: 28px; align-items: baseline; padding: 2px 48px 10px; }
+    .times b, .xfer b { font-size: 30px; font-weight: 700; }
+    .xfer span { font-size: 22px; color: var(--mute); font-weight: 500; }
+    #tools {
+      height: 100px;
+      flex: none;
+      border-top: 1px solid var(--line);
+      display: flex;
+      position: relative;
+      background: var(--bar);
+    }
+    #tool-pill {
+      position: absolute;
+      top: 12px;
+      height: 76px;
+      border-radius: 999px;
+      background: var(--barInk);
+    }
+    .tool {
+      flex: 1;
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 16px;
+      font-weight: 500;
+    }
+    .tool svg { width: 22px; height: 22px; }
+    .seg { display: flex; gap: 10px; padding: 122px 26px 0; }
+    .seg button {
+      height: 42px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      font-size: 18px;
+      font-weight: 500;
+    }
+    .seg button.on { background: var(--barInk); color: var(--onInk); border-color: var(--barInk); }
+    #rail-svg { width: 1000px; height: 860px; margin-top: 8px; }
+    #light-chip {
+      position: absolute;
+      left: 26px;
+      bottom: 124px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      font-size: 16px;
+      font-weight: 500;
+      background: var(--paper);
+    }
+    .field { position: relative; margin: 22px 26px 0; }
+    .field-label { font-size: 16px; color: var(--mute); font-weight: 500; margin-bottom: 6px; }
+    .field-box {
+      height: 64px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      font-size: 28px;
+      font-weight: 600;
+    }
+    .drop {
+      position: absolute;
+      left: 0; right: 0; top: calc(100% + 6px);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--paper);
+      z-index: 4;
+      box-shadow: none;
+    }
+    .pick {
+      height: 52px;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      font-size: 22px;
+      font-weight: 500;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+    }
+    .pick:last-child { border-bottom: 0; }
+    .pick.on { background: var(--wash); }
+    .leg {
+      margin: 14px 26px 0;
+      background: var(--wash);
+      border-radius: 16px;
+      padding: 14px 16px 12px;
+    }
+    .leg-k { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; }
+    .pill {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: var(--ink);
+      color: var(--onInk);
+      font-size: 14px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .leg-route { margin-top: 6px; font-size: 22px; font-weight: 500; }
+    .leg-time { margin-top: 2px; font-size: 18px; color: var(--mute); }
+    .plan-foot { margin: 18px 26px 0; display: flex; align-items: flex-end; justify-content: space-between; }
+    .range { font-size: 36px; font-weight: 700; letter-spacing: -0.03em; }
+    .fare { text-align: right; }
+    .fare span { display: block; color: var(--mute); font-size: 16px; font-weight: 500; }
+    .fare b { font-size: 28px; font-weight: 700; }
+    #search-box, #fav-note { padding: 140px 28px 0; }
+    #search-line {
+      margin-top: 16px;
+      height: 58px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+    }
+    .widget {
+      position: absolute;
+      background: #fff;
+      border: 1px solid #e4e4e7;
+      border-radius: 22px;
+      color: #0b0b0c;
+      transform-origin: 0 0;
+      overflow: hidden;
+    }
+    .w-top, .w-bot { display: flex; justify-content: space-between; align-items: baseline; }
+    .w11 { padding: 22px 20px; height: 100%; display: flex; flex-direction: column; justify-content: space-between; }
+    .w11 .rn { font-size: 54px; font-weight: 700; letter-spacing: -0.04em; }
+    .w11 .tag { font-size: 18px; font-weight: 500; color: #6e6e73; }
+    .w11 .wd { font-size: 20px; color: #6e6e73; font-weight: 500; }
+    .w11 .we { font-size: 42px; font-weight: 700; }
+    .wrow { height: 50%; padding: 16px 20px; display: flex; flex-direction: column; justify-content: center; }
+    .wrow + .wrow { border-top: 1px solid #e4e4e7; }
+    .wrow .rn { font-size: 36px; font-weight: 700; }
+    .wrow .meta { display: flex; justify-content: space-between; margin-top: 6px; font-size: 18px; color: #6e6e73; }
+    .wrow .meta b { color: #0b0b0c; font-size: 28px; }
+    #cursor { position: absolute; left: 0; top: 0; z-index: 30; pointer-events: none; }
+    .ring, .ghost {
+      position: absolute;
+      width: 44px; height: 44px;
+      margin: -22px 0 0 -22px;
+      border: 1.75px solid #0b0b0c;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.45);
+    }
+    .ring::after, .ghost::after {
+      content: "";
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 6px; height: 6px;
+      margin: -3px 0 0 -3px;
+      background: #0b0b0c;
+      border-radius: 50%;
+    }
+    #ripple {
+      position: absolute;
+      width: 44px; height: 44px;
+      margin: -22px 0 0 -22px;
+      border: 1.5px solid #0b0b0c;
+      border-radius: 50%;
+      opacity: 0;
+    }
+    #lockup {
+      position: absolute;
+      inset: 0;
+      z-index: 8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    #mark { width: 84px; height: 84px; }
+    #word {
+      margin-top: 28px;
+      font-size: 88px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-indent: 0.14em;
+      line-height: 1;
+    }
+    #word span { display: inline-block; }
+    #sub {
+      margin-top: 22px;
+      font-size: 32px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      color: #6e6e73;
+    }
+    #end-rule {
+      margin-top: 28px;
+      height: 1px;
+      background: #0b0b0c;
+      transform-origin: 50% 50%;
+    }
+    #sheen {
+      position: absolute;
+      height: 1px;
+      width: 420px;
+      background: linear-gradient(90deg, transparent, #0b0b0c, transparent);
+      opacity: 0;
+      z-index: 9;
+      pointer-events: none;
+    }
+    #scrub {
+      position: absolute;
+      left: 40px; right: 40px; bottom: 16px;
+      z-index: 50;
+    }
+    body[data-render="1"] #scrub { display: none; }
+  </style>
+</head>
+<body>
+  <div id="font-preload" aria-hidden="true">廣福邨太和鐵路搜索導航收藏站號轉乘荃灣尖沙咀柏景灣觀塘碼頭大埔中心旺角如心廣場粉嶺上水東鐵綫輕鐵港全國地鐵新增桌面組件附近路線一目了然到站時間即時更新巴士資訊過載香港出行抬頭即見預計總車資起點終點分鐘全程轉向頂端底端最近往</div>
+  <div id="stage">
+    <div id="grid"></div>
+    <div id="caption"></div>
+    <div id="world">
+      <div id="midlist"></div>
+      <div id="frags"></div>
+      <div id="hook">
+        <svg id="hook-ring" viewBox="0 0 100 100">
+          <circle cx="50" cy="50" r="47" fill="none" stroke="#0B0B0C" stroke-width="0.6" />
+        </svg>
+        <div id="hook-kicker">到站</div>
+        <div id="hook-num">3′</div>
+      </div>
+      <div id="device">
+        <div id="screen"></div>
+      </div>
+      <div id="widgets"></div>
+      <div id="hero-dot"></div>
+    </div>
+    <div id="occluder"></div>
+    <div id="cursor">
+      <div class="ghost" id="g2"></div>
+      <div class="ghost" id="g1"></div>
+      <div class="ghost" id="g0"></div>
+      <div id="ripple"></div>
+      <div class="ring" id="ring"></div>
+    </div>
+    <div id="lockup">
+      <svg id="mark" viewBox="0 0 84 84">
+        <rect width="84" height="84" rx="22" fill="#0B0B0C" />
+        <path id="mark-line" d="M18 44 H56" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round" />
+        <circle id="mark-dot" cx="60" cy="44" r="6" fill="#fff" />
+      </svg>
+      <div id="word"></div>
+      <div id="sub">香港出行，到站時間</div>
+      <div id="end-rule"></div>
+    </div>
+    <div id="sheen"></div>
+    <input id="scrub" type="range" min="0" max="1799" value="0" />
+  </div>
+  <script type="module" src="seek.js"></script>
+</body>
+</html>

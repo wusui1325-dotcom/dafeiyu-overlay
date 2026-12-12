@@ -1,0 +1,17 @@
+{
+  "name": "wusper-eta-promo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "frame": "node render.mjs --frame 60",
+    "stills": "node render.mjs --stills",
+    "draft": "node render.mjs --scale 0.5",
+    "render": "node render.mjs",
+    "audio": "node audio.mjs"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans": "^5.2.5",
+    "@fontsource/noto-sans-tc": "^5.2.5",
+    "playwright": "^1.66.0"
+  }
+}
